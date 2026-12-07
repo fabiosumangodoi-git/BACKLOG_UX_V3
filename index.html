@@ -43,6 +43,29 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
     .custom-scrollbar::-webkit-scrollbar-track { background: #F1F5F9; }
     .custom-scrollbar::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
     .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+
+    /* ===== Melhorias da auditoria UX (07/12/2026) ===== */
+    /* Contraste (WCAG 1.4.3): slate-400 (2,56:1) vira slate-500 (4,76:1) em texto */
+    body .text-slate-400 { color: #64748b; }
+    /* Modo leitura do drawer: campos desabilitados sem aparência "apagada" */
+    fieldset.drawer-fields { border: 0; padding: 0; margin: 0; }
+    fieldset.drawer-fields:disabled textarea,
+    fieldset.drawer-fields:disabled input,
+    fieldset.drawer-fields:disabled select,
+    fieldset.drawer-fields:disabled button { color: inherit; opacity: 1; cursor: default; -webkit-text-fill-color: currentColor; }
+    fieldset.drawer-fields:disabled textarea,
+    fieldset.drawer-fields:disabled input,
+    fieldset.drawer-fields:disabled select,
+    fieldset.drawer-fields:disabled button[aria-haspopup] { background: #fff; border-color: transparent; }
+    fieldset.drawer-fields:disabled button .material-symbols-outlined,
+    fieldset.drawer-fields:disabled .relative > span.pointer-events-none { visibility: hidden; }
+    button[role="switch"]:disabled { cursor: default; opacity: .85; }
+    /* Card focável por teclado (WCAG 2.1.1 / 2.4.7) */
+    [data-card]:focus-visible { outline: 3px solid #4f46e5; outline-offset: 2px; }
+    /* Movimento reduzido */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+    }
   </style>
 </head>
 <body class="text-slate-800 antialiased selection:bg-indigo-100 selection:text-indigo-700">
@@ -146,7 +169,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
       return siglas;
     }
 
-    const { useState, useMemo, useRef, useEffect, Component } = React;
+    const { useState, useMemo, useRef, useEffect, useLayoutEffect, useId, Component } = React;
 
     // ==========================================
     // CONSTANTES E OPÇÕES PADRONIZADAS
@@ -168,7 +191,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
     ];
 
     // V3.1: etapas finais saem do fluxo principal e viram abas próprias
-    const APP_VERSION = "v3.3";
+    const APP_VERSION = "v3.4";
     const FLOW_EXIT_STATUSES = ["Concluído", "Despriorizado"];
     // V3.1: campos da aba "Produção & Resultado" que ainda faltam num card concluído
     const getDoneMissing = (item) => {
@@ -323,31 +346,55 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
     // Campo select padronizado (drawer)
     const FIELD_CLS = "w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none";
-    const SelectField = ({ label, value, options, labels = {}, onChange }) => (
+    const SelectField = ({ label, value, options, labels = {}, onChange }) => {
+      const id = useId();
+      return (
       <div>
-        <label className="text-[11px] font-medium text-slate-500 block mb-1">{label}</label>
+        <label htmlFor={id} className="text-[11px] font-medium text-slate-500 block mb-1">{label}</label>
         <div className="relative">
-          <select value={value} onChange={e => onChange(e.target.value)} className={FIELD_CLS + " appearance-none pr-8 cursor-pointer"}>
+          <select id={id} value={value} onChange={e => onChange(e.target.value)} className={FIELD_CLS + " appearance-none pr-8 cursor-pointer"}>
             {options.map(o => <option key={o} value={o}>{labels[o] || o}</option>)}
           </select>
           <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none flex"><MIcon name="expand_more" className="text-[18px]" /></span>
         </div>
       </div>
-    );
+      );
+    };
     const MultiSelectField = ({ label, options, labels = {}, selected, onToggle }) => {
       const [open, setOpen] = useState(false);
+      const [dropUp, setDropUp] = useState(false);
+      const id = useId();
+      const btnRef = useRef(null);
       const text = selected.length === 0 ? "Selecionar..." : selected.map(o => labels[o] || o).join(", ");
+      useEffect(() => {
+        if (!open) return;
+        const onKey = e => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); btnRef.current && btnRef.current.focus(); } };
+        document.addEventListener("keydown", onKey, true);
+        return () => document.removeEventListener("keydown", onKey, true);
+      }, [open]);
+      // Abre para cima quando não há espaço abaixo dentro do container que rola (evita o menu cortado pelo rodapé)
+      const toggle = () => {
+        if (!open && btnRef.current) {
+          const b = btnRef.current.getBoundingClientRect();
+          let p = btnRef.current.parentElement;
+          while (p && !/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+          const box = p ? p.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+          const need = Math.min(268, options.length * 34 + 20);
+          setDropUp(box.bottom - b.bottom < need && b.top - box.top > box.bottom - b.bottom);
+        }
+        setOpen(o => !o);
+      };
       return (
         <div className="relative">
-          <label className="text-[11px] font-medium text-slate-500 block mb-1">{label}</label>
-          <button type="button" onClick={() => setOpen(o => !o)} aria-haspopup="listbox" aria-expanded={open} className={FIELD_CLS + " text-left flex items-center justify-between gap-2"}>
-            <span className={`truncate ${selected.length === 0 ? "text-slate-400 font-medium" : ""}`}>{text}</span>
-            <MIcon name="expand_more" className={`text-[18px] text-slate-400 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+          <label id={id + "l"} className="text-[11px] font-medium text-slate-500 block mb-1">{label}</label>
+          <button ref={btnRef} type="button" onClick={toggle} aria-haspopup="listbox" aria-expanded={open} aria-labelledby={id + "l " + id + "v"} className={FIELD_CLS + " text-left flex items-center justify-between gap-2"}>
+            <span id={id + "v"} className={`truncate ${selected.length === 0 ? "text-slate-500 font-medium" : ""}`}>{text}</span>
+            <MIcon name="expand_more" className={`text-[18px] text-slate-500 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
           </button>
           {open && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setOpen(false)}></div>
-              <div role="listbox" aria-multiselectable="true" className="absolute left-0 right-0 top-full mt-2 max-h-[260px] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-1.5">
+              <div role="listbox" aria-multiselectable="true" aria-labelledby={id + "l"} className={`absolute left-0 right-0 ${dropUp ? "bottom-full mb-2" : "top-full mt-2"} max-h-[260px] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-1.5`}>
                 {options.map(o => {
                   const on = selected.includes(o);
                   return (
@@ -375,7 +422,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
             aria-haspopup="listbox"
             aria-expanded={open}
             title={"Filtrar por " + label}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${
               active ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
             }`}
           >
@@ -438,7 +485,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
     const ACOMPANHA_LABEL = { sim: "Sim", nao: "Não", a_definir: "A definir" };
     const ACOMPANHA_BADGE = {
       sim: "bg-emerald-50 text-emerald-700 border-emerald-200",
-      nao: "bg-rose-50 text-rose-700 border-rose-200",
+      nao: "bg-slate-100 text-slate-700 border-slate-300", // "Não" é opção, não erro: cor neutra
       a_definir: "bg-amber-50 text-amber-700 border-amber-200"
     };
 
@@ -7534,7 +7581,8 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
     // COMPONENTES AUXILIARES
     // ==========================================
     function MIcon({ name, className = "text-[16px]" }) {
-      return <span className={`material-symbols-outlined ${className}`}>{name}</span>;
+      // aria-hidden: o nome do ícone (ex.: "expand_more") não deve ser lido por leitor de tela
+      return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{name}</span>;
     }
 
     class ErrorBoundary extends Component {
@@ -7589,7 +7637,8 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
           onClick={e => e.stopPropagation()}
           onMouseDown={e => e.stopPropagation()}
           title={`Abrir ${code} no Jira em nova aba`}
-          className="underline decoration-dotted hover:decoration-solid inline-flex items-center gap-0.5 hover:text-indigo-800"
+          aria-label={`${code}, abrir no Jira em nova aba`}
+          className="underline decoration-dotted hover:decoration-solid inline-flex items-center gap-0.5 hover:text-indigo-800 py-[5px] -my-[5px]"
         >
           <span>{code}</span>
           <MIcon name="open_in_new" className="text-[12px]" />
@@ -7823,7 +7872,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                             })
                           ) : (
                             <span
-                              className="text-[10px] font-semibold text-slate-400 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded"
+                              className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded"
                               style={{ userSelect: "none", pointerEvents: "none", lineHeight: 1.2 }}
                             >
                               Sem owner
@@ -7972,24 +8021,25 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
           const month = Number(i.productionDate ? i.productionDate.slice(5, 7) : (i.dataProducao || "").slice(5, 7));
           return i.pi === "PI4" && month === 1 ? Number(m[1]) - 1 : Number(m[1]);
         };
+        // Despriorizado sai de "em aberto" e ganha contagem própria;
+        // cards sem PI de ciclo (PI "Backlog" ou vazio) entram como linha "Sem PI" no ano atual.
+        const isDropped = i => i.status === "Despriorizado";
+        const piSplit = list => {
+          const done = list.filter(i => i.status === "Concluído").length;
+          const dropped = list.filter(isDropped).length;
+          const committed = list.length - dropped;
+          return { total: list.length, done, dropped, open: committed - done, pctDone: committed ? Math.round((done / committed) * 100) : 0 };
+        };
         const piItemsAll = items.filter(i => PI_CYCLE_OPTIONS.includes(i.pi));
-        const yearsSet = Array.from(new Set(piItemsAll.map(yearOf))).sort((x, y) => y - x);
+        const noPiItems = items.filter(i => !PI_CYCLE_OPTIONS.includes(i.pi));
+        const yearsSet = Array.from(new Set([...piItemsAll.map(yearOf), ...(noPiItems.length ? [currentYear] : [])])).sort((x, y) => y - x);
         const byPIYear = yearsSet.map(year => {
           const yItems = piItemsAll.filter(i => yearOf(i) === year);
-          const rows = PI_CYCLE_OPTIONS.map(pi => {
-            const piItems = yItems.filter(i => i.pi === pi);
-            const done = piItems.filter(i => i.status === "Concluído").length;
-            return {
-              pi,
-              total: piItems.length,
-              done,
-              open: piItems.length - done,
-              pctDone: piItems.length ? Math.round((done / piItems.length) * 100) : 0
-            };
-          }).filter(r => r.total > 0);
-          const total = yItems.length;
-          const done = yItems.filter(i => i.status === "Concluído").length;
-          return { year, isCurrent: year === currentYear, rows, total, done, open: total - done };
+          const rows = PI_CYCLE_OPTIONS.map(pi => ({ pi, ...piSplit(yItems.filter(i => i.pi === pi)) })).filter(r => r.total > 0);
+          const yNoPi = year === currentYear ? noPiItems.filter(i => yearOf(i) === year) : [];
+          if (yNoPi.length) rows.push({ pi: "Sem PI", noPi: true, ...piSplit(yNoPi) });
+          const all = [...yItems, ...yNoPi];
+          return { year, isCurrent: year === currentYear, rows, ...piSplit(all) };
         });
 
         // Por Tipo de Atuação (Stream)
@@ -8057,7 +8107,10 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
           backlogCount: backlog.length,
           backlogRate: items.length ? Math.round((backlog.length / items.length) * 100) : 0,
           completedCount: completed.length,
-          completionRate: items.length ? Math.round((completed.length / items.length) * 100) : 0,
+          // Taxa sobre o que foi assumido: exclui Despriorizado do denominador.
+          droppedCount: items.filter(i => i.status === "Despriorizado").length,
+          committedCount: items.filter(i => i.status !== "Despriorizado").length,
+          completionRate: (() => { const c = items.filter(i => i.status !== "Despriorizado").length; return c ? Math.round((completed.length / c) * 100) : 0; })(),
           inProdCount: inProd.length,
           vwoCount: vwoActive.length,
           readyDevCount: readyDev.length,
@@ -8099,7 +8152,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Total Mapeado</span>
               <span className="text-2xl font-bold text-slate-900 mt-1 block">{analytics.total}</span>
-              <span className="text-[11px] text-slate-500">100% do backlog ativo</span>
+              <span className="text-[11px] text-slate-500">Todos os status, inclusive concluídos e despriorizados</span>
             </div>
 
             <div onClick={() => onGoToStatus && onGoToStatus("Backlog")} title="Ver estes cards" className="bg-white p-4 rounded-2xl border border-slate-300 shadow-sm cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition" style={{ borderColor: '#CBD5E1' }}>
@@ -8117,7 +8170,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                 <span className="text-2xl font-bold text-teal-700">{analytics.completedCount}</span>
                 <span className="text-xs font-bold text-teal-600 bg-teal-50 px-1.5 py-0.5 rounded">{analytics.completionRate}%</span>
               </div>
-              <span className="text-[11px] text-slate-500">Taxa de entrega total</span>
+              <span className="text-[11px] text-slate-500">Do que foi assumido ({analytics.committedCount}, sem os {analytics.droppedCount} despriorizados)</span>
             </div>
 
             <div onClick={() => onGoToStatus && onGoToStatus("Concluído")} title="Ver estes cards" className="bg-white p-4 rounded-2xl border border-indigo-200 shadow-sm cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition">
@@ -8251,15 +8304,15 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
                         <span className="text-sm font-bold text-slate-900">Resumo de {y.year}</span>
                         <span className="text-xs text-slate-500">
-                          <strong className="text-slate-800">{y.total}</strong> iniciativas • <strong className="text-teal-700">{y.done}</strong> concluídas{y.open > 0 && <> • <strong className="text-slate-800">{y.open}</strong> em aberto</>}
+                          <strong className="text-slate-800">{y.total}</strong> iniciativas • <strong className="text-teal-700">{y.done}</strong> concluídas{y.open > 0 && <> • <strong className="text-slate-800">{y.open}</strong> em aberto</>}{y.dropped > 0 && <> • <strong className="text-slate-600">{y.dropped}</strong> despriorizadas</>}
                         </span>
                       </div>
                       {y.rows.map(p => (
                         <div key={y.year + p.pi} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                           <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-2">
-                              <span className={`text-xs font-bold px-2.5 py-0.5 rounded border ${PI_COLORS[p.pi]}`}>
-                                {p.pi} · {y.year}
+                              <span className={`text-xs font-bold px-2.5 py-0.5 rounded border ${p.noPi ? "bg-slate-100 text-slate-700 border-slate-300" : PI_COLORS[p.pi]}`}>
+                                {p.noPi ? "Sem PI definido" : `${p.pi} · ${y.year}`}
                               </span>
                               <span className="text-xs font-semibold text-slate-700">
                                 {p.total} {p.total === 1 ? "iniciativa" : "iniciativas"}
@@ -8278,14 +8331,14 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                           </div>
                           <div className="flex justify-between text-[11px] text-slate-500 mt-1.5">
                             <span>Concluídos: <strong>{p.done}</strong></span>
-                            <span>Em andamento / backlog: <strong>{p.open}</strong></span>
+                            <span>Em andamento / backlog: <strong>{p.open}</strong>{p.dropped > 0 && <> · Despriorizados: <strong>{p.dropped}</strong></>}</span>
                           </div>
                         </div>
                       ))}
                     </div>
                   ))}
                   <p className="text-[11px] text-slate-400">
-                    Concluídos entram no ano da Data em Produção. Cards em andamento ou sem data contam no ano atual.
+                    Concluídos entram no ano da Data em Produção. Cards em andamento ou sem data contam no ano atual. O percentual de conclusão desconsidera os despriorizados.
                   </p>
                 </div>
               </div>
@@ -8407,14 +8460,15 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
               <div className="pt-4 border-t border-slate-100">
                 <span className="text-[11px] font-bold uppercase text-slate-400 block mb-2.5">Carga & Entregas por Owner</span>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,88px),1fr))] gap-1.5">
                   {analytics.byOwner.map(o => (
-                    <div key={o.owner} className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                    <div key={o.owner} className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center" title={`${OWNER_NAMES[o.owner] || o.owner}: ${o.count} cards, ${o.done} concluídos`}>
                       <span className={`w-6 h-6 mx-auto rounded-full text-[10px] font-bold text-white flex items-center justify-center mb-1 ${OWNER_COLORS[o.owner] || "bg-slate-600"}`}>
                         {o.owner}
                       </span>
-                      <span className="text-xs font-bold text-slate-900 block">{o.count}</span>
-                      <span className="text-[10px] text-teal-600 font-medium block">{o.done} ok</span>
+                      <span className="text-[11px] font-semibold text-slate-700 block truncate">{OWNER_NAMES[o.owner] || o.owner}</span>
+                      <span className="text-xs font-bold text-slate-900 block">{o.count} <span className="font-medium text-slate-500">cards</span></span>
+                      <span className="text-[11px] text-teal-700 font-medium block">{o.done} concluídos</span>
                     </div>
                   ))}
                 </div>
@@ -8444,9 +8498,37 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
       const [selectedTypeFilter, setSelectedTypeFilter] = useState("Todas");
       const [selectedId, setSelectedId] = useState(null);
       const [drawerTab, setDrawerTab] = useState("escopo");
+      // drawer abre em modo leitura; card novo (sem título) já abre editável.
+      const [drawerEdit, setDrawerEdit] = useState(false);
+      const drawerRef = useRef(null);
+      const drawerOpenerRef = useRef(null);
 
       // Ref para o container de rolagem horizontal do Kanban
       const kanbanScrollRef = useRef(null);
+      // altura da coluna = espaço real abaixo do topo do quadro, para a página não rolar
+      // e o título da coluna nunca sair da tela. Se sobrar pouco espaço (celular), usa a altura da tela.
+      const [colMaxH, setColMaxH] = useState(null);
+      const measureBoard = () => {
+        const el = kanbanScrollRef.current;
+        if (!el) return;
+        const vh = window.innerHeight;
+        const r = el.getBoundingClientRect();
+        const top = r.top + window.scrollY;
+        const tallest = Math.max(0, ...[...el.children].map(c => c.getBoundingClientRect().height));
+        const chrome = r.height - tallest; // padding inferior + barra de rolagem horizontal
+        // espaço fixo abaixo do quadro: padding inferior do <main> + o que vier depois dele (não conta a sobra do min-h-screen)
+        const main = el.closest("main");
+        let below = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
+        for (let n = main && main.nextElementSibling; n; n = n.nextElementSibling) below += n.getBoundingClientRect().height;
+        const avail = Math.floor(vh - top - chrome - Math.max(0, below) - 4);
+        const next = avail >= Math.max(360, vh * 0.45) ? avail : vh - 24;
+        setColMaxH(prev => (prev !== null && Math.abs(prev - next) < 2 ? prev : next));
+      };
+      useLayoutEffect(measureBoard);
+      useEffect(() => {
+        window.addEventListener("resize", measureBoard);
+        return () => window.removeEventListener("resize", measureBoard);
+      }, []);
 
       // Estado para Drag and Drop
       const [draggedItemId, setDraggedItemId] = useState(null);
@@ -8522,8 +8604,26 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
         setSearchOpen(false);
       };
       const setSelectedItem = (item) => {
+        if (item && !selectedId) drawerOpenerRef.current = document.activeElement;
         setSelectedId(item ? item.id : null);
         setEditingCommentId(null);
+      };
+      // ao abrir outro card, volta ao modo leitura e leva o foco para o diálogo;
+      // ao fechar, devolve o foco para quem abriu.
+      useEffect(() => {
+        if (selectedId) {
+          const it = items.find(i => String(i.id) === String(selectedId));
+          setDrawerEdit(!(it && String(it.title || "").trim()));
+          setTimeout(() => drawerRef.current && drawerRef.current.focus(), 0);
+        } else if (drawerOpenerRef.current && document.contains(drawerOpenerRef.current)) {
+          drawerOpenerRef.current.focus();
+          drawerOpenerRef.current = null;
+        }
+      }, [selectedId]);
+      const closeDrawer = () => {
+        // tira o foco antes para disparar o onBlur (salvamento) do campo em edição
+        if (document.activeElement && drawerRef.current && drawerRef.current.contains(document.activeElement)) document.activeElement.blur();
+        setTimeout(() => setSelectedItem(null), 0);
       };
 
       // Novo card state (sem owner atribuído por padrão)
@@ -9207,8 +9307,8 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
       return (
         <div className="min-h-screen flex flex-col">
           {/* HEADER PRINCIPAL */}
-          <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-            <div className="max-w-[1600px] mx-auto px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+          <header className="bg-white border-b border-slate-200 relative lg:sticky top-0 z-30">
+            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white font-bold text-lg shadow-sm shadow-indigo-200">
                   AD
@@ -9216,7 +9316,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                 <div>
                   <div className="flex items-center gap-2">
                     <h1 className="text-lg font-bold text-slate-900">UX Ops & Backlog Hub</h1>
-                    <span title="Versão 3.3" className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">{APP_VERSION}</span>
+                    <span title="Versão 3.4" className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">{APP_VERSION}</span>
                     <span title={SYNC_LABEL[syncState]} aria-label={SYNC_LABEL[syncState]} role="status" className={`inline-flex items-center cursor-help ${syncState === "error" ? "text-rose-600" : syncState === "online" ? "text-emerald-600" : "text-slate-400"}`}>
                       <MIcon name={SYNC_ICON[syncState] || "cloud_done"} className="text-[20px]" />
                     </span>
@@ -9228,12 +9328,13 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
               </div>
 
               {/* BUSCA GLOBAL */}
-              <div className="relative flex-1 min-w-[280px] max-w-2xl order-last lg:order-none">
+              <div className="relative flex-1 basis-full sm:basis-auto min-w-0 sm:min-w-[280px] max-w-2xl order-last lg:order-none">
                 <span className="absolute left-4 top-1/2 -translate-y-1/2 text-indigo-600 flex items-center pointer-events-none">
                   <MIcon name="search" className="text-[22px]" />
                 </span>
                 <input
-                  type="text"
+                  type="search"
+                  aria-label="Buscar em toda a plataforma"
                   value={searchQuery}
                   onChange={e => { setSearchQuery(e.target.value); setSearchOpen(true); }}
                   onFocus={() => setSearchOpen(true)}
@@ -9268,7 +9369,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                 <button
                   onClick={() => setIsNewModalOpen(true)}
                   title="Criar nova iniciativa no backlog"
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center gap-1.5"
+                  className="min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition flex items-center gap-1.5"
                 >
                   <MIcon name="add" className="text-[16px]" />
                   <span>Nova Iniciativa</span>
@@ -9280,7 +9381,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       title="Menu do usuário"
                       aria-haspopup="menu"
                       aria-expanded={userMenuOpen}
-                      className="text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                      className="min-h-[44px] text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                     >
                       <MIcon name="account_circle" className="text-[16px]" />
                       <span>{currentUser}</span>
@@ -9309,7 +9410,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
               </div>
 
               {/* Indicadores rápidos + navegação por abas */}
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 w-full sm:w-auto">
                 <div className="hidden 2xl:flex items-center gap-4 bg-slate-50 px-3.5 py-1.5 rounded-xl border border-slate-200/80 text-xs">
                   <div title="Cards prontos para desenvolvimento" className="cursor-help">
                     <span className="text-[10px] uppercase text-blue-600 font-bold block">Pronto DEV</span>
@@ -9333,7 +9434,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                 </div>
 
                 {/* NAVEGAÇÃO PRINCIPAL: FLUXO, CONCLUÍDOS, DESPRIORIZADOS E DASHBOARD */}
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+              <nav aria-label="Seções" className="grid grid-cols-2 w-full sm:w-auto sm:flex sm:flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
                 {[
                   { id: "Fluxo", icon: "view_kanban" },
                   { id: "Concluídos", icon: "task_alt" },
@@ -9346,7 +9447,8 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       key={t.id}
                       title={{ Fluxo: "Quadro com todas as colunas do fluxo", "Concluídos": "Repositório de iniciativas concluídas", Despriorizados: "Iniciativas despriorizadas", Dashboard: "Indicadores e evolução do backlog" }[t.id]}
                       onClick={() => setActiveTab(t.id)}
-                      className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
+                      aria-current={activeTab === t.id ? "page" : undefined}
+                      className={`min-h-[44px] px-3 sm:px-4 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 ${
                         activeTab === t.id
                           ? "bg-white text-indigo-600 shadow-sm"
                           : "text-slate-600 hover:text-slate-900"
@@ -9364,7 +9466,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                     </button>
                   );
                 })}
-              </div>
+              </nav>
               </div>
             </div>
             {(activeTab === "Fluxo" || activeTab === "Despriorizados") && (
@@ -9458,7 +9560,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                           ? "bg-indigo-50/80 border-indigo-400 ring-2 ring-indigo-400/30"
                           : "bg-slate-100/70 border-slate-200/80"
                       }`}
-                      style={{ maxHeight: "calc(100vh - 180px)" }}
+                      style={{ maxHeight: colMaxH ? `${colMaxH}px` : "calc(100dvh - 180px)" }}
                     >
                       {/* Cabeçalho da Coluna */}
                       {collapsed ? (
@@ -9477,7 +9579,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       </div>
 
                       {/* Lista de Cards da Coluna */}
-                      <div className={`p-2 overflow-y-auto flex-1 custom-scrollbar ${singleColumn ? "grid grid-cols-2 xl:grid-cols-4 gap-2.5 auto-rows-max content-start" : "space-y-2.5"}`}>
+                      <div className={`p-2 overflow-y-auto flex-1 custom-scrollbar ${singleColumn ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,256px),1fr))] gap-2.5 auto-rows-max content-start" : "space-y-2.5"}`}>
                         {colItems.length === 0 ? (
                           <div className="col-span-full text-center py-8 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
                             Nenhum item nesta etapa
@@ -9490,7 +9592,12 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                               onDragStart={e => handleDragStart(e, item)}
                               onDragEnd={handleDragEnd}
                               onClick={() => setSelectedItem(item)}
-                              className={`group bg-white rounded-xl border border-slate-200 p-3 shadow-sm hover:shadow-md hover:border-indigo-400 transition cursor-pointer select-none overflow-hidden ${
+                              data-card
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Abrir card ${item.jira || ""}: ${item.title || "sem título"}`}
+                              onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSelectedItem(item); } }}
+                              className={`group relative bg-white rounded-xl border border-slate-200 p-3 shadow-sm hover:shadow-md hover:border-indigo-400 transition cursor-pointer select-none overflow-hidden ${
                                 draggedItemId === item.id ? "opacity-30 scale-95" : ""
                               }`}
                               style={{
@@ -9507,7 +9614,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                                 }}
                                 className="mb-2"
                               >
-                                <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                                <div className="flex items-center gap-1.5 text-[12px] font-semibold" title={isMacrotemas(item) ? "Está em macrotemas" : "Não está em macrotemas"}>
                                   {isMacrotemas(item) ? (
                                     <>
                                       <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] flex-shrink-0" />
@@ -9517,10 +9624,11 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                                     <>
                                       <span className="w-2.5 h-2.5 rounded-full bg-[#9CA3AF] flex-shrink-0" />
                                       <span className="text-slate-400">Macrotemas</span>
+                                      <span className="sr-only">: não</span>
                                     </>
                                   )}
                                 </div>
-                                <div className="flex items-center gap-1 flex-shrink-0">
+                                <div className="flex items-center gap-1 flex-shrink-0" title={getCardOwnerSiglas(item).length ? "Owners: " + getCardOwnerSiglas(item).map(sg => OWNER_NAMES[sg] || sg).join(", ") : "Sem owner"}>
                                   {getCardOwnerSiglas(item).length > 0 ? (
                                     getCardOwnerSiglas(item).map(sigla => {
                                       const bStyle = OWNER_BADGE_STYLES[sigla] || OWNER_BADGE_STYLES["FG"];
@@ -9548,7 +9656,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                                     })
                                   ) : (
                                     <span
-                                      className="text-[10px] font-semibold text-slate-400 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded"
+                                      className="text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded"
                                       style={{ userSelect: "none", pointerEvents: "none", lineHeight: 1.2 }}
                                     >
                                       Sem owner
@@ -9645,8 +9753,30 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
           {/* DRAWER LATERAL DE DETALHES DA INICIATIVA */}
           {selectedItem && (
-            <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]">
-              <div className="bg-white w-full max-w-2xl h-full shadow-2xl border-l border-slate-200 flex flex-col justify-between overflow-hidden">
+            <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
+              <div
+                ref={drawerRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Card ${selectedItem.jira || ""}: ${selectedItem.title || "sem título"}`}
+                tabIndex={-1}
+                onKeyDown={e => {
+                  if (e.key === "Escape") {
+                    // se um menu de seleção estiver aberto, o Esc fecha só o menu (tratado no próprio componente)
+                    if (drawerRef.current && drawerRef.current.querySelector('[role="listbox"]')) return;
+                    e.preventDefault(); closeDrawer(); return;
+                  }
+                  if (e.key === "Tab" && drawerRef.current) {
+                    // mantém o foco dentro do diálogo
+                    const f = [...drawerRef.current.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')].filter(el => el.offsetParent !== null);
+                    if (!f.length) return;
+                    const first = f[0], last = f[f.length - 1];
+                    if (e.shiftKey && (document.activeElement === first || document.activeElement === drawerRef.current)) { e.preventDefault(); last.focus(); }
+                    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+                  }
+                }}
+                className="bg-white w-full max-w-2xl h-full shadow-2xl border-l border-slate-200 flex flex-col justify-between overflow-hidden focus:outline-none"
+              >
                 {/* Topo do Drawer */}
                 <div className="p-6 border-b border-slate-200">
                   <div className="flex items-center justify-between gap-4 mb-3">
@@ -9680,7 +9810,9 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                             type="button"
                             role="switch"
                             aria-checked={on}
-                            title="Esse item está em macrotemas?"
+                            aria-label="Item está em macrotemas"
+                            disabled={!drawerEdit}
+                            title={drawerEdit ? "Esse item está em macrotemas?" : "Clique em Editar para alterar"}
                             onClick={() => persistCardNow({ ...selectedItem, macrotemas: on ? "nao" : "sim" })}
                             className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${on ? "bg-indigo-50 border-indigo-200 text-indigo-700" : "bg-slate-50 border-slate-200 text-slate-600"}`}
                           >
@@ -9696,19 +9828,23 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                     <div className="flex items-center gap-2">
                       {/* Botão de fechar (botão de excluir fica EXCLUSIVAMENTE no rodapé do drawer) */}
                       <button
-                        onClick={() => setSelectedItem(null)}
-                        className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center font-bold"
-                        title="Fechar modal"
+                        type="button"
+                        onClick={closeDrawer}
+                        className="w-11 h-11 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center font-bold"
+                        title="Fechar (Esc)"
+                        aria-label="Fechar"
                       >
                         <MIcon name="close" className="text-[18px]" />
                       </button>
                     </div>
                   </div>
 
+                  <fieldset disabled={!drawerEdit} className="drawer-fields min-w-0">
                   {/* Título editável (campo com fundo) */}
                   <div className="mt-6">
-                    <label className="text-[11px] font-medium text-slate-500 block mb-1">Título</label>
+                    <label htmlFor="drawer-title" className="text-[11px] font-medium text-slate-500 block mb-1">Título</label>
                     <textarea
+                      id="drawer-title"
                       rows={2}
                       value={selectedItem.title || ""}
                       onChange={e => {
@@ -9725,8 +9861,9 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
                   {/* Detalhamento */}
                   <div className="mt-4">
-                    <label className="text-[11px] font-medium text-slate-500 block mb-1">Detalhamento</label>
+                    <label htmlFor="drawer-desc" className="text-[11px] font-medium text-slate-500 block mb-1">Detalhamento</label>
                     <textarea
+                      id="drawer-desc"
                       rows={3}
                       value={selectedItem.description || ""}
                       onChange={e => updateItemField(selectedItem.id, "description", e.target.value)}
@@ -9738,9 +9875,10 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
                   {/* Jira: só o código; URL gerada automaticamente */}
                   <div className="mt-4">
-                    <label className="text-[11px] font-medium text-slate-500 block mb-1">Jira</label>
+                    <label htmlFor="drawer-jira" className="text-[11px] font-medium text-slate-500 block mb-1">Jira</label>
                     <div className="flex items-center gap-2">
                       <input
+                        id="drawer-jira"
                         type="text"
                         placeholder="AGDE-0000"
                         value={selectedItem.jira || ""}
@@ -9768,15 +9906,16 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                           <span>Abrir no Jira</span>
                         </a>
                       ) : (
-                        <span className="text-xs text-slate-400">Informe o código para gerar o link</span>
+                        <span className="text-xs text-slate-500">Informe o código para gerar o link</span>
                       )}
                     </div>
                   </div>
+                  </fieldset>
 
                   {/* Abas Internas do Drawer */}
-                  <div className="flex gap-4 mt-5 border-b border-slate-200 -mb-6">
+                  <div role="tablist" aria-label="Seções do card" className="flex flex-wrap gap-x-4 gap-y-1 mt-5 border-b border-slate-200 -mb-6">
                     <button
-                      onClick={() => setDrawerTab("escopo")}
+                      role="tab" aria-selected={drawerTab === "escopo"} type="button" onClick={() => setDrawerTab("escopo")}
                       className={`pb-3 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
                         drawerTab === "escopo" ? "border-indigo-600 text-indigo-600" : "border-transparent text-slate-500"
                       }`}
@@ -9785,7 +9924,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       <span>Detalhamento</span>
                     </button>
                     <button
-                      onClick={() => setDrawerTab("timeline")}
+                      role="tab" aria-selected={drawerTab === "timeline"} type="button" onClick={() => setDrawerTab("timeline")}
                       className={`pb-3 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
                         drawerTab === "timeline" ? "border-indigo-600 text-indigo-600" : "border-transparent text-slate-500"
                       }`}
@@ -9794,7 +9933,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       <span>Comentários e observações ({selectedItem.comments?.length || 0})</span>
                     </button>
                     <button
-                      onClick={() => setDrawerTab("resultados")}
+                      role="tab" aria-selected={drawerTab === "resultados"} type="button" onClick={() => setDrawerTab("resultados")}
                       className={`pb-3 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
                         drawerTab === "resultados" ? "border-indigo-600 text-indigo-600" : "border-transparent text-slate-500"
                       }`}
@@ -9814,7 +9953,8 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                 </div>
 
                 {/* Corpo do Drawer */}
-                <div className="p-6 overflow-y-auto flex-1 space-y-5 custom-scrollbar">
+                <div className="p-6 overflow-y-auto flex-1 space-y-5 custom-scrollbar" role="tabpanel">
+                  <fieldset disabled={!drawerEdit && drawerTab !== "timeline"} className="drawer-fields min-w-0 space-y-5">
                   {drawerTab === "escopo" && (
                     <div className="space-y-5">
                       {/* Campos em dropdown (padrão único) */}
@@ -10142,10 +10282,12 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       </div>
                     );
                   })()}
+                  </fieldset>
                 </div>
 
                 {/* Rodapé do Drawer com botão de exclusão e fechar */}
-                <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+                <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                  {drawerEdit ? (
                   <button
                     type="button"
                     onClick={() => setItemToDelete(selectedItem)}
@@ -10154,15 +10296,36 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                     <MIcon name="delete" className="text-[16px]" />
                     <span>Excluir Card</span>
                   </button>
+                  ) : (
+                    <span className="text-xs text-slate-500 flex items-center gap-1.5"><MIcon name="visibility" className="text-[16px]" />Modo leitura</span>
+                  )}
 
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-400">
-                      {syncState === "saving" ? "Salvando..." : syncState === "online" ? "Sincronizado" : ""}
+                    <span className="text-xs text-slate-500" aria-live="polite">
+                      {syncState === "saving" ? "Salvando..." : syncState === "online" ? "Sincronizado" : syncState === "local" ? "Salvo neste navegador" : ""}
                     </span>
+                    {drawerEdit ? (
+                      <button
+                        type="button"
+                        onClick={() => { if (document.activeElement) document.activeElement.blur(); setDrawerEdit(false); }}
+                        className="min-h-[44px] px-4 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold transition"
+                      >
+                        Concluir edição
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDrawerEdit(true)}
+                        className="min-h-[44px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5"
+                      >
+                        <MIcon name="edit" className="text-[16px]" />
+                        Editar
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setSelectedItem(null)}
-                      className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+                      onClick={closeDrawer}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
                     >
                       Fechar
                     </button>
@@ -10353,67 +10516,20 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                     </div>
                   </div>
 
-                  {/* Designer Responsável (Owner) */}
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-500 block mb-1">
-                      Designer Responsável (Owner)
-                    </label>
-                    <select
-                      value={newCard.owner || (newCard.owners && newCard.owners[0]) || ""}
-                      onChange={e => {
-                        const val = e.target.value;
-                        setNewCard({
-                          ...newCard,
-                          owner: val,
-                          owners: val ? [val] : []
-                        });
-                      }}
-                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500 font-semibold"
-                    >
-                      <option value="">Selecione... (Sem Owner)</option>
-                      {OWNERS_ALL.map(o => (
-                        <option key={o} value={o}>
-                          {OWNER_NAMES[o] || o} ({o})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* Designers responsáveis (owners): múltipla escolha, mesmo componente do drawer. owner = primeiro da lista. */}
+                  <MultiSelectField
+                    label="Designers responsáveis (owners)"
+                    options={OWNERS_ALL}
+                    labels={Object.fromEntries(OWNERS_ALL.map(o => [o, `${OWNER_NAMES[o] || o} (${o})`]))}
+                    selected={Array.isArray(newCard.owners) ? newCard.owners : (newCard.owner ? [newCard.owner] : [])}
+                    onToggle={o => setNewCard(prev => {
+                      const cur = Array.isArray(prev.owners) ? prev.owners : (prev.owner ? [prev.owner] : []);
+                      const next = cur.includes(o) ? cur.filter(x => x !== o) : [...cur, o];
+                      return { ...prev, owners: next, owner: next[0] || "" };
+                    })}
+                  />
 
-                  {/* Prazos & Sprints */}
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Data Início</label>
-                      <input
-                        type="date"
-                        value={newCard.startDate}
-                        onChange={e => setNewCard({ ...newCard, startDate: e.target.value })}
-                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Data Fim</label>
-                      <input
-                        type="date"
-                        min={newCard.startDate || undefined}
-                        value={newCard.endDate}
-                        onChange={e => setNewCard({ ...newCard, endDate: e.target.value })}
-                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-bold text-slate-500 block mb-1">Sprints</label>
-                      <select
-                        value={newCard.sprints}
-                        onChange={e => setNewCard({ ...newCard, sprints: e.target.value })}
-                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500"
-                      >
-                        <option value="">Não informado</option>
-                        {SPRINT_OPTIONS.map(sp => (
-                          <option key={sp} value={sp}>{sp}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+                  {/* Prazos & Sprints: removido da criação (pedido de 07/12/2026). startDate/endDate/sprints seguem no objeto do card (REGRA 3). */}
 
                   {/* Descrição */}
                   <div>
@@ -10518,14 +10634,15 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
             <h1 className="text-lg font-bold text-slate-900">UX Ops &amp; Backlog Hub</h1>
             <p className="text-xs text-slate-500 mb-5">Selecione seu nome e informe a senha para entrar.</p>
 
-            <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Usuário</label>
-            <div className="flex flex-wrap gap-1.5 mb-4">
+            <span id="login-user-label" className="text-[11px] font-bold uppercase text-slate-500 block mb-1">Usuário</span>
+            <div role="group" aria-labelledby="login-user-label" className="flex flex-wrap gap-2 mb-4">
               {USERS.map(u => (
                 <button
                   key={u}
                   type="button"
                   onClick={() => { setName(u); setError(""); }}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                  aria-pressed={name === u}
+                  className={`min-h-[44px] px-4 py-2 rounded-full text-xs font-bold border transition ${
                     name === u
                       ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
                       : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
@@ -10536,20 +10653,24 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
               ))}
             </div>
 
-            <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Senha</label>
+            <label htmlFor="login-password" className="text-[11px] font-bold uppercase text-slate-500 block mb-1">Senha</label>
             <input
+              id="login-password"
               type="password"
+              autoComplete="current-password"
+              aria-invalid={!!error}
+              aria-describedby={error ? "login-error" : undefined}
               value={password}
               onChange={e => { setPassword(e.target.value); setError(""); }}
-              className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[44px] text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
               placeholder="Senha de acesso"
               autoFocus
             />
-            {error && <p className="text-xs text-rose-600 mt-2">{error}</p>}
+            {error && <p id="login-error" role="alert" className="text-xs text-rose-700 mt-2">{error}</p>}
 
             <button
               type="submit"
-              className="w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 rounded-xl shadow-sm transition"
+              className="w-full min-h-[44px] mt-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold py-2.5 rounded-xl shadow-sm transition"
             >
               Entrar
             </button>
