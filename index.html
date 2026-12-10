@@ -49,16 +49,6 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
     body .text-slate-400 { color: #64748b; }
     /* Modo leitura do drawer: campos desabilitados sem aparência "apagada" */
     fieldset.drawer-fields { border: 0; padding: 0; margin: 0; }
-    fieldset.drawer-fields:disabled textarea,
-    fieldset.drawer-fields:disabled input,
-    fieldset.drawer-fields:disabled select,
-    fieldset.drawer-fields:disabled button { color: inherit; opacity: 1; cursor: default; -webkit-text-fill-color: currentColor; }
-    fieldset.drawer-fields:disabled textarea,
-    fieldset.drawer-fields:disabled input,
-    fieldset.drawer-fields:disabled select,
-    fieldset.drawer-fields:disabled button[aria-haspopup] { background: #fff; border-color: transparent; }
-    fieldset.drawer-fields:disabled button .material-symbols-outlined,
-    fieldset.drawer-fields:disabled .relative > span.pointer-events-none { visibility: hidden; }
     button[role="switch"]:disabled { cursor: default; opacity: .85; }
     /* Card focável por teclado (WCAG 2.1.1 / 2.4.7) */
     [data-card]:focus-visible { outline: 3px solid #4f46e5; outline-offset: 2px; }
@@ -191,7 +181,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
     ];
 
     // V3.1: etapas finais saem do fluxo principal e viram abas próprias
-    const APP_VERSION = "v3.4";
+    const APP_VERSION = "v3.5";
     const FLOW_EXIT_STATUSES = ["Concluído", "Despriorizado"];
     // V3.1: campos da aba "Produção & Resultado" que ainda faltam num card concluído
     const getDoneMissing = (item) => {
@@ -8498,8 +8488,6 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
       const [selectedTypeFilter, setSelectedTypeFilter] = useState("Todas");
       const [selectedId, setSelectedId] = useState(null);
       const [drawerTab, setDrawerTab] = useState("escopo");
-      // drawer abre em modo leitura; card novo (sem título) já abre editável.
-      const [drawerEdit, setDrawerEdit] = useState(false);
       const drawerRef = useRef(null);
       const drawerOpenerRef = useRef(null);
 
@@ -8608,12 +8596,10 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
         setSelectedId(item ? item.id : null);
         setEditingCommentId(null);
       };
-      // ao abrir outro card, volta ao modo leitura e leva o foco para o diálogo;
+      // ao abrir outro card, leva o foco para o diálogo;
       // ao fechar, devolve o foco para quem abriu.
       useEffect(() => {
         if (selectedId) {
-          const it = items.find(i => String(i.id) === String(selectedId));
-          setDrawerEdit(!(it && String(it.title || "").trim()));
           setTimeout(() => drawerRef.current && drawerRef.current.focus(), 0);
         } else if (drawerOpenerRef.current && document.contains(drawerOpenerRef.current)) {
           drawerOpenerRef.current.focus();
@@ -8965,6 +8951,11 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
             if (latest) persistCardNow(latest);
           }, 300);
         }
+      };
+
+      // Grava já a digitação que ainda está no debounce
+      const flushPending = (id) => {
+        if (timers.current[String(id)]) persist(id, true);
       };
 
       // Exclui permanentemente um item já criado (localStorage + Supabase)
@@ -9811,8 +9802,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                             role="switch"
                             aria-checked={on}
                             aria-label="Item está em macrotemas"
-                            disabled={!drawerEdit}
-                            title={drawerEdit ? "Esse item está em macrotemas?" : "Clique em Editar para alterar"}
+                            title="Esse item está em macrotemas?"
                             onClick={() => persistCardNow({ ...selectedItem, macrotemas: on ? "nao" : "sim" })}
                             className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${on ? "bg-indigo-50 border-indigo-200 text-indigo-700" : "bg-slate-50 border-slate-200 text-slate-600"}`}
                           >
@@ -9839,7 +9829,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                     </div>
                   </div>
 
-                  <fieldset disabled={!drawerEdit} className="drawer-fields min-w-0">
+                  <fieldset className="drawer-fields min-w-0">
                   {/* Título editável (campo com fundo) */}
                   <div className="mt-6">
                     <label htmlFor="drawer-title" className="text-[11px] font-medium text-slate-500 block mb-1">Título</label>
@@ -9852,7 +9842,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                         e.target.style.height = "auto";
                         e.target.style.height = `${e.target.scrollHeight}px`;
                       }}
-                      onBlur={e => persistCardNow({ ...selectedItem, title: e.target.value })}
+                      onBlur={() => flushPending(selectedItem.id)}
                       ref={el => { if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }}
                       className="w-full text-base font-bold text-slate-900 leading-snug bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none resize-none overflow-hidden whitespace-normal break-words"
                       style={{ resize: "none", overflow: "hidden" }}
@@ -9867,7 +9857,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                       rows={3}
                       value={selectedItem.description || ""}
                       onChange={e => updateItemField(selectedItem.id, "description", e.target.value)}
-                      onBlur={e => persistCardNow({ ...selectedItem, description: e.target.value })}
+                      onBlur={() => flushPending(selectedItem.id)}
                       placeholder="Escopo e contexto, requisitos de design ou alinhamentos com a equipe..."
                       className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none resize-none"
                     />
@@ -9891,7 +9881,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                             updateItemFields(selectedItem.id, { jira: rawVal, jiraUrl: "" });
                           }
                         }}
-                        onBlur={e => persistCardNow({ ...selectedItem, jira: e.target.value })}
+                        onBlur={() => flushPending(selectedItem.id)}
                         className="w-40 text-xs font-bold text-indigo-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 hover:border-slate-300 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
                       />
                       {selectedItem.jiraUrl ? (
@@ -9954,7 +9944,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
                 {/* Corpo do Drawer */}
                 <div className="p-6 overflow-y-auto flex-1 space-y-5 custom-scrollbar" role="tabpanel">
-                  <fieldset disabled={!drawerEdit && drawerTab !== "timeline"} className="drawer-fields min-w-0 space-y-5">
+                  <fieldset className="drawer-fields min-w-0 space-y-5">
                   {drawerTab === "escopo" && (
                     <div className="space-y-5">
                       {/* Campos em dropdown (padrão único) */}
@@ -9983,7 +9973,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                             rows={3}
                             value={selectedItem.deprioritizedReason || ""}
                             onChange={e => updateItemField(selectedItem.id, "deprioritizedReason", e.target.value)}
-                            onBlur={e => persistCardNow({ ...selectedItem, deprioritizedReason: e.target.value })}
+                            onBlur={() => flushPending(selectedItem.id)}
                             placeholder="Por que esta iniciativa foi despriorizada ou cancelada?"
                             className="w-full text-xs bg-white border border-rose-200 rounded-lg p-2.5 focus:outline-none focus:border-rose-500"
                           />
@@ -10244,7 +10234,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                               placeholder="Descreva o impacto real para o paciente ou negócio..."
                               value={selectedItem.problemSolved || ""}
                               onChange={e => updateItemField(selectedItem.id, "problemSolved", e.target.value)}
-                              onBlur={e => persistCardNow({ ...selectedItem, problemSolved: e.target.value })}
+                              onBlur={() => flushPending(selectedItem.id)}
                               className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:border-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             />
                           </div>
@@ -10259,7 +10249,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                               placeholder="Ex: Taxa de sucesso na busca de unidades e avanço para Dia/Hora..."
                               value={selectedItem.whatToMeasure || ""}
                               onChange={e => updateItemField(selectedItem.id, "whatToMeasure", e.target.value)}
-                              onBlur={e => persistCardNow({ ...selectedItem, whatToMeasure: e.target.value })}
+                              onBlur={() => flushPending(selectedItem.id)}
                               className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:border-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             />
                           </div>
@@ -10274,7 +10264,7 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                               placeholder="Ex: Aumento de +4.2% na conversão da etapa de unidades no VWO..."
                               value={selectedItem.achievedResult || ""}
                               onChange={e => updateItemField(selectedItem.id, "achievedResult", e.target.value)}
-                              onBlur={e => persistCardNow({ ...selectedItem, achievedResult: e.target.value })}
+                              onBlur={() => flushPending(selectedItem.id)}
                               className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:border-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             />
                           </div>
@@ -10287,7 +10277,6 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
 
                 {/* Rodapé do Drawer com botão de exclusão e fechar */}
                 <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  {drawerEdit ? (
                   <button
                     type="button"
                     onClick={() => setItemToDelete(selectedItem)}
@@ -10296,32 +10285,11 @@ Consulte ARCHITECTURE_RULES.md para detalhes.
                     <MIcon name="delete" className="text-[16px]" />
                     <span>Excluir Card</span>
                   </button>
-                  ) : (
-                    <span className="text-xs text-slate-500 flex items-center gap-1.5"><MIcon name="visibility" className="text-[16px]" />Modo leitura</span>
-                  )}
 
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-500" aria-live="polite">
                       {syncState === "saving" ? "Salvando..." : syncState === "online" ? "Sincronizado" : syncState === "local" ? "Salvo neste navegador" : ""}
                     </span>
-                    {drawerEdit ? (
-                      <button
-                        type="button"
-                        onClick={() => { if (document.activeElement) document.activeElement.blur(); setDrawerEdit(false); }}
-                        className="min-h-[44px] px-4 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold transition"
-                      >
-                        Concluir edição
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setDrawerEdit(true)}
-                        className="min-h-[44px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5"
-                      >
-                        <MIcon name="edit" className="text-[16px]" />
-                        Editar
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={closeDrawer}
